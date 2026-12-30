@@ -11,6 +11,7 @@
 #include <exception>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
@@ -69,32 +70,36 @@ public:
         std::vector<uint8_t> px;
     };
     std::mutex smu_;
-    std::shared_ptr<const Stamp> stamp_;
+    std::array<std::shared_ptr<const Stamp>, 2> stamps_{};
 
-    void set_stamp(std::shared_ptr<const Stamp> s) {
+    void set_stamp(int layer, std::shared_ptr<const Stamp> s) {
+        if (layer < 0 || layer >= (int)stamps_.size()) return;
         std::lock_guard<std::mutex> lk(smu_);
-        stamp_ = std::move(s);
+        stamps_[layer] = std::move(s);
     }
 
     void burn(std::vector<uint8_t>& f) {
-        std::shared_ptr<const Stamp> s;
+        std::array<std::shared_ptr<const Stamp>, 2> stamps;
         {
             std::lock_guard<std::mutex> lk(smu_);
-            s = stamp_;
+            stamps = stamps_;
         }
-        if (!s || f.size() < (size_t)W * H * 3) return;
-        for (int j = 0; j < s->h; j++) {
-            int yy = s->y + j;
-            if (yy < 0 || yy >= H) continue;
-            const uint8_t* q = s->px.data() + (size_t)j * s->w * 4;
-            uint8_t* d = f.data() + ((size_t)yy * W + s->x) * 3;
-            for (int i = 0; i < s->w; i++, q += 4, d += 3) {
-                int xx = s->x + i;
-                int a = q[3];
-                if (a == 0 || xx < 0 || xx >= W) continue;
-                d[0] = (uint8_t)((d[0] * (255 - a) + q[0] * a + 127) / 255);
-                d[1] = (uint8_t)((d[1] * (255 - a) + q[1] * a + 127) / 255);
-                d[2] = (uint8_t)((d[2] * (255 - a) + q[2] * a + 127) / 255);
+        if (f.size() < (size_t)W * H * 3) return;
+        for (const auto& s : stamps) {
+            if (!s) continue;
+            for (int j = 0; j < s->h; j++) {
+                int yy = s->y + j;
+                if (yy < 0 || yy >= H) continue;
+                const uint8_t* q = s->px.data() + (size_t)j * s->w * 4;
+                uint8_t* d = f.data() + ((size_t)yy * W + s->x) * 3;
+                for (int i = 0; i < s->w; i++, q += 4, d += 3) {
+                    int xx = s->x + i;
+                    int a = q[3];
+                    if (a == 0 || xx < 0 || xx >= W) continue;
+                    d[0] = (uint8_t)((d[0] * (255 - a) + q[0] * a + 127) / 255);
+                    d[1] = (uint8_t)((d[1] * (255 - a) + q[1] * a + 127) / 255);
+                    d[2] = (uint8_t)((d[2] * (255 - a) + q[2] * a + 127) / 255);
+                }
             }
         }
     }
@@ -597,10 +602,11 @@ JNIEXPORT void JNICALL Java_com_vcrsim_app_Native_setGen(JNIEnv*, jclass, jlong 
 
 JNIEXPORT void JNICALL Java_com_vcrsim_app_Native_setMacrovision(JNIEnv*, jclass, jboolean on) { set_macrovision(on == JNI_TRUE); }
 
-JNIEXPORT void JNICALL Java_com_vcrsim_app_Native_setStamp(JNIEnv* env, jclass, jlong h, jintArray argb, jint x, jint y, jint w, jint hh) {
+JNIEXPORT void JNICALL Java_com_vcrsim_app_Native_setStamp(JNIEnv* env, jclass, jlong h, jint layer, jintArray argb, jint x, jint y, jint w, jint hh) {
     Holder* o = H_(h);
+    if (layer < 0 || layer >= 2) return;
     if (!argb || w <= 0 || hh <= 0 || env->GetArrayLength(argb) < w * hh) {
-        o->src->set_stamp(nullptr);
+        o->src->set_stamp(layer, nullptr);
         return;
     }
     auto s = std::make_shared<JavaSource::Stamp>();
@@ -618,7 +624,7 @@ JNIEXPORT void JNICALL Java_com_vcrsim_app_Native_setStamp(JNIEnv* env, jclass, 
         s->px[i * 4 + 2] = c & 255;
         s->px[i * 4 + 3] = (c >> 24) & 255;
     }
-    o->src->set_stamp(s);
+    o->src->set_stamp(layer, s);
 }
 
 static std::atomic<float> g_audio_prog{0.f};

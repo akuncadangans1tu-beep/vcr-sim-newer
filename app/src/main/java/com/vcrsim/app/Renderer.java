@@ -41,11 +41,11 @@ final class Renderer {
     private final String preset;
     private final int gen;
     private final Map<String, Double> tweaks;
-    private final boolean vcrAudio, deint, fit;
+    private final boolean vcrAudio, deint, fit, osdEnabled;
     private volatile boolean cancel;
     volatile long handle;
 
-    Renderer(Context ctx, Uri src, String preset, int gen, Map<String, Double> tweaks, boolean vcrAudio, boolean deint, boolean fit) {
+    Renderer(Context ctx, Uri src, String preset, int gen, Map<String, Double> tweaks, boolean vcrAudio, boolean deint, boolean fit, boolean osdEnabled) {
         this.ctx = ctx;
         this.src = src;
         this.preset = preset;
@@ -54,6 +54,7 @@ final class Renderer {
         this.vcrAudio = vcrAudio;
         this.deint = deint;
         this.fit = fit;
+        this.osdEnabled = osdEnabled;
     }
 
     void cancel() {
@@ -70,13 +71,19 @@ final class Renderer {
         handle = h;
         VideoDecoder dec = null;
         try {
+            VcrOsd display = null;
+            if (osdEnabled) {
+                display = new VcrOsd();
+                display.render("PLAY", 0);
+                Native.setStamp(h, 1, display.pixels, display.x(), display.y(), display.width(), display.height());
+            }
             dec = new VideoDecoder(ctx, src, false, h, fit);
             dec.start();
             Native.start(h, preset, gen, 1, tweaks);
             for (Map.Entry<String, Double> e : tweaks.entrySet()) Native.setParam(h, e.getKey(), e.getValue());
             int nframes = (int) Math.ceil(dec.durationSec * FPS);
             if (nframes <= 0) nframes = 1;
-            encodeVideo(h, nframes, tmp, l);
+            encodeVideo(h, nframes, tmp, l, display);
             if (cancel) return null;
             float[] audio = null;
             if (vcrAudio) {
@@ -119,7 +126,7 @@ final class Renderer {
         }
     }
 
-    private void encodeVideo(long h, int nframes, File out, Listener l) throws Exception {
+    private void encodeVideo(long h, int nframes, File out, Listener l, VcrOsd display) throws Exception {
         double fps = deint ? 2 * FPS : FPS;
         MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, W, H);
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
@@ -135,8 +142,15 @@ final class Renderer {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         int[] argb = new int[W * H];
         long outIndex = 0;
+        long lastOsdSecond = -1;
         try {
             for (int i = 0; i < nframes && !cancel; i++) {
+                long osdSecond = (long) (i / FPS);
+                if (display != null && osdSecond != lastOsdSecond) {
+                    display.render("PLAY", osdSecond);
+                    Native.setStamp(h, 1, display.pixels, display.x(), display.y(), display.width(), display.height());
+                    lastOsdSecond = osdSecond;
+                }
                 boolean show = (i % 3) == 0;
                 Native.nextFrame(h, show ? argb : null);
                 int[] fields = deint ? new int[]{0, 1} : new int[]{-1};

@@ -61,7 +61,7 @@ public final class Native {
 
     public static native float audioProgress();
 
-    public static native void setStamp(long h, int[] argb, int x, int y, int w, int hh);
+    public static native void setStamp(long h, int layer, int[] argb, int x, int y, int w, int hh);
 
     public static native void setLive(long h, boolean on);
 

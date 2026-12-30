@@ -150,7 +150,7 @@ public class MainActivity extends Activity {
     TextView status, fileLabel, title, outNote;
     Spinner presetSpin, stampSpin;
     int stampStyle;
-    CheckBox cbAudio, cbDeint, cbFit, cbDate, cbLight;
+    CheckBox cbAudio, cbDeint, cbFit, cbDate, cbLight, cbOsd;
     ProgressBar bar;
     Button runBtn, rotBtn, dateBtn, tweakBtn;
     CamButton recBtn, pauseCam;
@@ -178,8 +178,10 @@ public class MainActivity extends Activity {
     long saveT0;
 
     DateStamp stamp;
+    VcrOsd osd;
     long stampBase = System.currentTimeMillis(), stampRun, recStart;
-    long stampShown = -1, stampHandle;
+    long stampShown = -1, stampHandle, osdShown = -1;
+    String osdStateShown = "";
     boolean stampDirty = true;
 
     final Runnable saveTick = new Runnable() {
@@ -270,6 +272,7 @@ public class MainActivity extends Activity {
         ctl = new Handler(ctlThread.getLooper());
         store = getSharedPreferences("user_presets", MODE_PRIVATE);
         stamp = new DateStamp(this);
+        osd = new VcrOsd();
         presets = Native.presets();
         preset = presets[0];
         for (Tw[] p : PANELS)
@@ -632,9 +635,12 @@ public class MainActivity extends Activity {
         cbDeint = check("deinterlace (59.94 fps)", true);
         cbFit = check("keep aspect ratio", false);
         cbFit.setOnCheckedChangeListener((v, on) -> restartPreview());
+        cbOsd = check("VCR on-screen display", false);
+        cbOsd.setOnCheckedChangeListener((v, on) -> stampDirty = true);
         oc.addView(cbAudio);
         oc.addView(cbDeint);
         oc.addView(cbFit);
+        oc.addView(cbOsd);
         c.addView(oc);
 
         tweakBtn = button("tweaks ▸", v -> {
@@ -1010,21 +1016,29 @@ public class MainActivity extends Activity {
     }
 
     void pushStamp() {
-        if (!cameraMode) return;
         long h = previewRunning ? previewHandle : 0;
         if (h == 0) return;
-        boolean on = cbDate.isChecked();
-        long sec = stampMillis() / 1000;
-        if (!stampDirty && h == stampHandle && (!on || sec == stampShown)) return;
-        if (on) stamp.render(sec * 1000, stampStyle);
+        boolean dateOn = cameraMode && cbDate.isChecked();
+        boolean osdOn = cbOsd.isChecked();
+        long dateSec = dateOn ? stampMillis() / 1000 : -1;
+        long osdSec = (long) (Math.max(0, Native.fieldIndex(h)) / (2 * Renderer.FPS));
+        String osdState = recPaused ? "PAUSE" : rec != null ? "REC" : "PLAY";
+        if (!stampDirty && h == stampHandle && (!dateOn || dateSec == stampShown)
+                && (!osdOn || (osdSec == osdShown && osdState.equals(osdStateShown)))) return;
+        if (dateOn) stamp.render(dateSec * 1000, stampStyle);
+        if (osdOn) osd.render(osdState, osdSec);
         synchronized (HL) {
             if (!previewRunning || previewHandle != h) return;
-            if (on) Native.setStamp(h, stamp.px, stamp.x, stamp.y, stamp.w, stamp.h);
-            else Native.setStamp(h, null, 0, 0, 0, 0);
+            if (dateOn) Native.setStamp(h, 0, stamp.px, stamp.x, stamp.y, stamp.w, stamp.h);
+            else Native.setStamp(h, 0, null, 0, 0, 0, 0);
+            if (osdOn) Native.setStamp(h, 1, osd.pixels, osd.x(), osd.y(), osd.width(), osd.height());
+            else Native.setStamp(h, 1, null, 0, 0, 0, 0);
         }
         stampDirty = false;
         stampHandle = h;
-        stampShown = sec;
+        stampShown = dateSec;
+        osdShown = osdSec;
+        osdStateShown = osdState;
         if (rec != null) updateDateBtn();
     }
 
@@ -1469,7 +1483,7 @@ public class MainActivity extends Activity {
             return;
         }
         final Renderer r = new Renderer(this, video, preset, gen, new LinkedHashMap<>(tweaks), cbAudio.isChecked(), cbDeint.isChecked(),
-                cbFit.isChecked());
+                cbFit.isChecked(), cbOsd.isChecked());
         renderer = r;
         runBtn.setText("STOP");
         bar.setVisibility(View.VISIBLE);
