@@ -148,9 +148,9 @@ public class MainActivity extends Activity {
     ImageView preview;
     Bitmap bmp;
     TextView status, fileLabel, title, outNote;
-    Spinner presetSpin, stampSpin, osdStyleSpin;
+    Spinner presetSpin, stampSpin, osdStyleSpin, osdColorSpin, osdFontSpin, osdChannelSpin, osdCounterSpin, osdTransportSpin;
     int stampStyle;
-    CheckBox cbAudio, cbDeint, cbFit, cbDate, cbLight, cbOsd;
+    CheckBox cbAudio, cbDeint, cbFit, cbDate, cbLight, cbOsd, cbTransport, cbRemaining;
     ProgressBar bar;
     Button runBtn, rotBtn, dateBtn, tweakBtn;
     CamButton recBtn, pauseCam;
@@ -178,11 +178,13 @@ public class MainActivity extends Activity {
     long saveT0;
 
     DateStamp stamp;
-    VcrOsd osd;
+    VcrOsd osd, trackingFeedback;
     long stampBase = System.currentTimeMillis(), stampRun, recStart;
-    long stampShown = -1, stampHandle, osdShown = -1;
+    long stampShown = -1, stampHandle, osdShown = -1, trackingFeedbackUntil;
     int osdStyleShown = VcrOsd.OFF;
-    double osdTrackingShown = Double.NaN;
+    double osdTrackingShown = Double.NaN, feedbackTrackingShown = Double.NaN;
+    String osdTransportShown = "";
+    boolean feedbackShown, blinkShown;
     volatile double osdTrackTrim;
     boolean stampDirty = true;
 
@@ -274,7 +276,8 @@ public class MainActivity extends Activity {
         ctl = new Handler(ctlThread.getLooper());
         store = getSharedPreferences("user_presets", MODE_PRIVATE);
         stamp = new DateStamp(this);
-        osd = new VcrOsd();
+        osd = new VcrOsd(this);
+        trackingFeedback = new VcrOsd(this);
         presets = Native.presets();
         preset = presets[0];
         for (Tw[] p : PANELS)
@@ -383,6 +386,62 @@ public class MainActivity extends Activity {
         cb.setTextColor(FG);
         cb.setChecked(on);
         return cb;
+    }
+
+    Spinner choice(String... labels) {
+        Spinner s = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(adapter);
+        s.setBackground(round(0xFF33363D, 10));
+        return s;
+    }
+
+    void setOsdControlsEnabled(boolean on) {
+        Spinner[] controls = {osdStyleSpin, osdColorSpin, osdFontSpin, osdChannelSpin, osdCounterSpin};
+        for (Spinner s : controls) {
+            if (s == null) continue;
+            s.setEnabled(on);
+            s.setAlpha(on ? 1f : 0.45f);
+        }
+        if (cbRemaining != null) cbRemaining.setEnabled(on);
+        if (cbTransport != null) cbTransport.setEnabled(on);
+        if (osdTransportSpin != null) {
+            boolean enabled = on && cbTransport != null && cbTransport.isChecked();
+            osdTransportSpin.setEnabled(enabled);
+            osdTransportSpin.setAlpha(enabled ? 1f : 0.45f);
+        }
+    }
+
+    VcrOsd.Config currentOsdConfig() {
+        VcrOsd.Config cfg = new VcrOsd.Config();
+        cfg.style = Math.max(0, osdStyleSpin.getSelectedItemPosition());
+        cfg.color = Math.max(0, osdColorSpin.getSelectedItemPosition());
+        cfg.font = Math.max(0, osdFontSpin.getSelectedItemPosition());
+        int[] channels = {3, 7, 11, 13};
+        cfg.channel = channels[Math.max(0, Math.min(channels.length - 1, osdChannelSpin.getSelectedItemPosition()))];
+        cfg.counterFormat = Math.max(0, Math.min(2, osdCounterSpin.getSelectedItemPosition()));
+        cfg.showRemaining = cbRemaining.isChecked();
+        cfg.showTransport = cbTransport.isChecked();
+        return cfg;
+    }
+
+    String currentTransport() {
+        String automatic = cameraMode ? (recPaused ? "PAUSE" : rec != null ? "REC" : "STOP") : "PLAY";
+        if (!cbOsd.isChecked() || !cbTransport.isChecked()) return automatic;
+        String[] choices = {"AUTO", "PLAY", "REC", "PAUSE", "STOP", "REW", "FF"};
+        int selected = Math.max(0, Math.min(choices.length - 1, osdTransportSpin.getSelectedItemPosition()));
+        return selected == 0 ? automatic : choices[selected];
+    }
+
+    String osdTimestamp() {
+        String[] l = DateStamp.lines(System.currentTimeMillis());
+        return l[0].trim().replaceAll(" +", "/") + " " + l[1].trim();
+    }
+
+    void touchTrackingFeedback() {
+        trackingFeedbackUntil = SystemClock.elapsedRealtime() + 2200;
+        stampDirty = true;
     }
 
     void toast(String s) {
@@ -638,18 +697,16 @@ public class MainActivity extends Activity {
         cbFit = check("keep aspect ratio", false);
         cbFit.setOnCheckedChangeListener((v, on) -> restartPreview());
         cbOsd = check("VCR on-screen display", false);
-        cbOsd.setOnCheckedChangeListener((v, on) -> {
-            stampDirty = true;
-            osdStyleSpin.setEnabled(on);
-            osdStyleSpin.setAlpha(on ? 1f : 0.45f);
-        });
-        osdStyleSpin = new Spinner(this);
-        ArrayAdapter<String> osdAdapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item,
-                new String[]{"Tracking · dashed scale", "Tracking · slider", "Tape status screen"});
-        osdAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        osdStyleSpin.setAdapter(osdAdapter);
-        osdStyleSpin.setBackground(round(0xFF33363D, 10));
-        osdStyleSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+        osdStyleSpin = choice("Tracking · dashed scale", "Tracking · slider", "Tape status screen", "Camcorder viewfinder");
+        osdColorSpin = choice("White OSD", "Green OSD", "Amber OSD");
+        osdFontSpin = choice("Sans font", "Monospace font", "Camcorder font");
+        osdChannelSpin = choice("CH 03", "CH 07", "CH 11", "CH 13");
+        osdChannelSpin.setSelection(2);
+        osdCounterSpin = choice("COUNT -H:MM:SS", "COUNT H:MM:SS", "COUNT 6-digit");
+        cbRemaining = check("show remaining tape time", true);
+        cbTransport = check("transport indicator (visual)", false);
+        osdTransportSpin = choice("Auto transport", "PLAY", "REC", "PAUSE", "STOP", "REW", "FF");
+        AdapterView.OnItemSelectedListener osdChanged = new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 stampDirty = true;
@@ -658,14 +715,36 @@ public class MainActivity extends Activity {
             @Override
             public void onNothingSelected(AdapterView<?> parent) {
             }
+        };
+        for (Spinner s : new Spinner[]{osdStyleSpin, osdColorSpin, osdFontSpin, osdChannelSpin, osdCounterSpin, osdTransportSpin})
+            s.setOnItemSelectedListener(osdChanged);
+        cbOsd.setOnCheckedChangeListener((v, on) -> {
+            stampDirty = true;
+            setOsdControlsEnabled(on);
         });
-        osdStyleSpin.setEnabled(false);
-        osdStyleSpin.setAlpha(0.45f);
+        cbTransport.setOnCheckedChangeListener((v, on) -> {
+            stampDirty = true;
+            osdTransportSpin.setEnabled(on && cbOsd.isChecked());
+            osdTransportSpin.setAlpha(on && cbOsd.isChecked() ? 1f : 0.45f);
+        });
+        cbRemaining.setOnCheckedChangeListener((v, on) -> stampDirty = true);
+        setOsdControlsEnabled(false);
         oc.addView(cbAudio);
         oc.addView(cbDeint);
         oc.addView(cbFit);
         oc.addView(cbOsd);
         oc.addView(osdStyleSpin, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(42), 0));
+        LinearLayout appearance = row();
+        appearance.addView(osdColorSpin, lp(0, dp(42), 1));
+        appearance.addView(osdFontSpin, lp(0, dp(42), 1));
+        oc.addView(appearance);
+        LinearLayout tape = row();
+        tape.addView(osdChannelSpin, lp(0, dp(42), 1));
+        tape.addView(osdCounterSpin, lp(0, dp(42), 1.4f));
+        oc.addView(tape);
+        oc.addView(cbRemaining);
+        oc.addView(cbTransport);
+        oc.addView(osdTransportSpin, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(42), 0));
         c.addView(oc);
 
         tweakBtn = button("tweaks ▸", v -> {
@@ -824,7 +903,7 @@ public class MainActivity extends Activity {
     void setTweak(String key, double v) {
         Tw t = twByKey.get(key);
         if (t != null) v = Math.max(t.lo, Math.min(t.hi, v));
-        if ("track".equals(key)) stampDirty = true;
+        if ("track".equals(key)) touchTrackingFeedback();
         tweaks.put(key, v);
         TextView tv = vals.get(key);
         if (tv != null) tv.setText(fmt(v));
@@ -842,10 +921,10 @@ public class MainActivity extends Activity {
     void sendEvent(String kind) {
         if ("track+".equals(kind)) {
             osdTrackTrim = Math.min(0.7, osdTrackTrim + 0.05);
-            stampDirty = true;
+            touchTrackingFeedback();
         } else if ("track-".equals(kind)) {
             osdTrackTrim = Math.max(-0.7, osdTrackTrim - 0.05);
-            stampDirty = true;
+            touchTrackingFeedback();
         }
         withHandle(h -> Native.event(h, kind));
     }
@@ -1054,9 +1133,12 @@ public class MainActivity extends Activity {
         boolean dateOn = cameraMode && cbDate.isChecked();
         int osdStyle = cbOsd.isChecked() ? Math.max(0, osdStyleSpin.getSelectedItemPosition()) : VcrOsd.OFF;
         boolean osdOn = osdStyle != VcrOsd.OFF;
+        long now = SystemClock.elapsedRealtime();
+        boolean feedbackOn = now < trackingFeedbackUntil;
         long dateSec = dateOn ? stampMillis() / 1000 : -1;
-        long elapsed = osdOn ? (long) (Math.max(0, Native.fieldIndex(h)) / (2 * Renderer.FPS)) : 0;
-        double trackValue = osdOn ? Math.max(0, Math.min(1, (currentValue("track") + osdTrackTrim + 0.7) / 1.4)) : -1;
+        long elapsed = osdOn || feedbackOn ? (long) (Math.max(0, Native.fieldIndex(h)) / (2 * Renderer.FPS)) : 0;
+        double trackValue = osdOn || feedbackOn
+                ? Math.max(0, Math.min(1, (currentValue("track") + osdTrackTrim + 0.7) / 1.4)) : -1;
         long count = elapsed;
         long remain = Math.max(0, 12 * 60L - elapsed);
         if (osdOn && !cameraMode && previewDecoder != null && previewDecoder.durationSec > 0) {
@@ -1064,10 +1146,18 @@ public class MainActivity extends Activity {
             count = elapsed % duration;
             remain = Math.max(0, duration - count);
         }
+        VcrOsd.Config cfg = osdOn ? currentOsdConfig() : null;
+        String transport = osdOn ? currentTransport() : "";
+        boolean blink = ((now / 500) & 1) == 0;
+        boolean blinkRelevant = osdOn && "REC".equals(transport) && (cfg.showTransport || cfg.style == VcrOsd.VIEWFINDER);
+        String timestamp = osdOn && cfg.style == VcrOsd.VIEWFINDER ? osdTimestamp() : "";
         if (!stampDirty && h == stampHandle && (!dateOn || dateSec == stampShown)
-                && (!osdOn || (count == osdShown && osdStyle == osdStyleShown && trackValue == osdTrackingShown))) return;
+                && (!osdOn || (count == osdShown && osdStyle == osdStyleShown && trackValue == osdTrackingShown
+                && transport.equals(osdTransportShown) && (!blinkRelevant || blink == blinkShown)))
+                && (!feedbackOn || trackValue == feedbackTrackingShown) && feedbackOn == feedbackShown) return;
         if (dateOn) stamp.render(dateSec * 1000, stampStyle);
-        if (osdOn) osd.render(osdStyle, trackValue, count, remain);
+        if (osdOn) osd.render(cfg, trackValue, count, remain, transport, timestamp, blink);
+        if (feedbackOn) trackingFeedback.renderFeedback(trackValue);
         synchronized (HL) {
             if (!previewRunning || previewHandle != h) return;
             if (dateOn) Native.setStamp(h, 0, stamp.px, stamp.x, stamp.y, stamp.w, stamp.h);
@@ -1077,6 +1167,13 @@ public class MainActivity extends Activity {
             if (osdOn && osd.iconPixels != null)
                 Native.setStamp(h, 2, osd.iconPixels, osd.iconX, osd.iconY, osd.iconWidth, osd.iconHeight);
             else Native.setStamp(h, 2, null, 0, 0, 0, 0);
+            if (osdOn && osd.transportPixels != null)
+                Native.setStamp(h, 3, osd.transportPixels, osd.transportX, osd.transportY, osd.transportWidth, osd.transportHeight);
+            else Native.setStamp(h, 3, null, 0, 0, 0, 0);
+            if (feedbackOn)
+                Native.setStamp(h, 4, trackingFeedback.pixels, trackingFeedback.x, trackingFeedback.y,
+                        trackingFeedback.width, trackingFeedback.height);
+            else Native.setStamp(h, 4, null, 0, 0, 0, 0);
         }
         stampDirty = false;
         stampHandle = h;
@@ -1084,6 +1181,10 @@ public class MainActivity extends Activity {
         osdShown = count;
         osdStyleShown = osdStyle;
         osdTrackingShown = trackValue;
+        osdTransportShown = transport;
+        blinkShown = blink;
+        feedbackShown = feedbackOn;
+        feedbackTrackingShown = trackValue;
         if (rec != null) updateDateBtn();
     }
 
@@ -1232,6 +1333,7 @@ public class MainActivity extends Activity {
     void startPreviewNow(Cfg c) {
         if (previewRunning) return;
         osdTrackTrim = 0;
+        trackingFeedbackUntil = 0;
         stampDirty = true;
         final long h = Native.create();
         if (c.camera) {
@@ -1529,10 +1631,10 @@ public class MainActivity extends Activity {
             toast("pick a video first");
             return;
         }
-        int osdStyle = cbOsd.isChecked() ? Math.max(0, osdStyleSpin.getSelectedItemPosition()) : VcrOsd.OFF;
+        VcrOsd.Config osdConfig = cbOsd.isChecked() ? currentOsdConfig() : null;
         double trackValue = Math.max(0, Math.min(1, (currentValue("track") + osdTrackTrim + 0.7) / 1.4));
         final Renderer r = new Renderer(this, video, preset, gen, new LinkedHashMap<>(tweaks), cbAudio.isChecked(), cbDeint.isChecked(),
-                cbFit.isChecked(), osdStyle, trackValue, osdTrackTrim);
+                cbFit.isChecked(), osdConfig, trackValue, osdTrackTrim, currentTransport(), System.currentTimeMillis());
         renderer = r;
         runBtn.setText("STOP");
         bar.setVisibility(View.VISIBLE);

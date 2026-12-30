@@ -42,13 +42,15 @@ final class Renderer {
     private final int gen;
     private final Map<String, Double> tweaks;
     private final boolean vcrAudio, deint, fit;
-    private final int osdStyle;
+    private final VcrOsd.Config osdConfig;
     private final double trackingValue, trackingTrim;
+    private final String transportState;
+    private final long osdStartMillis;
     private volatile boolean cancel;
     volatile long handle;
 
     Renderer(Context ctx, Uri src, String preset, int gen, Map<String, Double> tweaks, boolean vcrAudio, boolean deint, boolean fit,
-             int osdStyle, double trackingValue, double trackingTrim) {
+             VcrOsd.Config osdConfig, double trackingValue, double trackingTrim, String transportState, long osdStartMillis) {
         this.ctx = ctx;
         this.src = src;
         this.preset = preset;
@@ -57,9 +59,16 @@ final class Renderer {
         this.vcrAudio = vcrAudio;
         this.deint = deint;
         this.fit = fit;
-        this.osdStyle = osdStyle;
+        this.osdConfig = osdConfig;
         this.trackingValue = trackingValue;
         this.trackingTrim = trackingTrim;
+        this.transportState = transportState;
+        this.osdStartMillis = osdStartMillis;
+    }
+
+    private static String formatTimestamp(long millis) {
+        String[] lines = DateStamp.lines(millis);
+        return lines[0].trim().replaceAll(" +", "/") + " " + lines[1].trim();
     }
 
     void cancel() {
@@ -78,13 +87,16 @@ final class Renderer {
         try {
             dec = new VideoDecoder(ctx, src, false, h, fit);
             VcrOsd display = null;
-            if (osdStyle != VcrOsd.OFF) {
-                display = new VcrOsd();
+            if (osdConfig != null) {
+                display = new VcrOsd(ctx);
                 long duration = Math.max(0, Math.round(dec.durationSec));
-                display.render(osdStyle, trackingValue, 0, duration);
+                display.render(osdConfig, trackingValue, 0, duration, transportState, formatTimestamp(osdStartMillis), true);
                 Native.setStamp(h, 1, display.pixels, display.x, display.y, display.width, display.height);
                 if (display.iconPixels != null)
                     Native.setStamp(h, 2, display.iconPixels, display.iconX, display.iconY, display.iconWidth, display.iconHeight);
+                if (display.transportPixels != null)
+                    Native.setStamp(h, 3, display.transportPixels, display.transportX, display.transportY,
+                            display.transportWidth, display.transportHeight);
             }
             dec.start();
             Native.start(h, preset, gen, 1, tweaks);
@@ -153,19 +165,21 @@ final class Renderer {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         int[] argb = new int[W * H];
         long outIndex = 0;
-        long lastOsdSecond = -1;
+        long lastOsdTick = -1;
         try {
             for (int i = 0; i < nframes && !cancel; i++) {
-                long osdSecond = (long) (i / FPS);
-                if (display != null && osdSecond != lastOsdSecond) {
+                long osdTick = (long) (i / (FPS / 2));
+                if (display != null && osdTick != lastOsdTick) {
+                    long osdSecond = (long) (i / FPS);
                     long durationSeconds = Math.max(0, Math.round(nframes / FPS));
-                    display.render(osdStyle, trackingValue, osdSecond, Math.max(0, durationSeconds - osdSecond));
+                    boolean blinkOn = (osdTick & 1) == 0;
+                    display.render(osdConfig, trackingValue, osdSecond, Math.max(0, durationSeconds - osdSecond),
+                            transportState, formatTimestamp(osdStartMillis + osdSecond * 1000), blinkOn);
                     Native.setStamp(h, 1, display.pixels, display.x, display.y, display.width, display.height);
-                    if (display.iconPixels != null)
-                        Native.setStamp(h, 2, display.iconPixels, display.iconX, display.iconY, display.iconWidth, display.iconHeight);
-                    else
-                        Native.setStamp(h, 2, null, 0, 0, 0, 0);
-                    lastOsdSecond = osdSecond;
+                    Native.setStamp(h, 2, display.iconPixels, display.iconX, display.iconY, display.iconWidth, display.iconHeight);
+                    Native.setStamp(h, 3, display.transportPixels, display.transportX, display.transportY,
+                            display.transportWidth, display.transportHeight);
+                    lastOsdTick = osdTick;
                 }
                 boolean show = (i % 3) == 0;
                 Native.nextFrame(h, show ? argb : null);

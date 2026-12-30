@@ -70,7 +70,7 @@ public:
         std::vector<uint8_t> px;
     };
     std::mutex smu_;
-    std::array<std::shared_ptr<const Stamp>, 3> stamps_{};
+    std::array<std::shared_ptr<const Stamp>, 5> stamps_{};
 
     void set_stamp(int layer, std::shared_ptr<const Stamp> s) {
         if (layer < 0 || layer >= (int)stamps_.size()) return;
@@ -79,7 +79,7 @@ public:
     }
 
     void burn(std::vector<uint8_t>& f) {
-        std::array<std::shared_ptr<const Stamp>, 3> stamps;
+        std::array<std::shared_ptr<const Stamp>, 5> stamps;
         {
             std::lock_guard<std::mutex> lk(smu_);
             stamps = stamps_;
@@ -610,7 +610,7 @@ JNIEXPORT void JNICALL Java_com_vcrsim_app_Native_setMacrovision(JNIEnv*, jclass
 
 JNIEXPORT void JNICALL Java_com_vcrsim_app_Native_setStamp(JNIEnv* env, jclass, jlong h, jint layer, jintArray argb, jint x, jint y, jint w, jint hh) {
     Holder* o = H_(h);
-    if (layer < 0 || layer >= 3) return;
+    if (layer < 0 || layer >= 5) return;
     if (!argb || w <= 0 || hh <= 0 || env->GetArrayLength(argb) < w * hh) {
         o->src->set_stamp(layer, nullptr);
         return;
