@@ -41,11 +41,14 @@ final class Renderer {
     private final String preset;
     private final int gen;
     private final Map<String, Double> tweaks;
-    private final boolean vcrAudio, deint, fit, osdEnabled;
+    private final boolean vcrAudio, deint, fit;
+    private final int osdStyle;
+    private final double trackingValue, trackingTrim;
     private volatile boolean cancel;
     volatile long handle;
 
-    Renderer(Context ctx, Uri src, String preset, int gen, Map<String, Double> tweaks, boolean vcrAudio, boolean deint, boolean fit, boolean osdEnabled) {
+    Renderer(Context ctx, Uri src, String preset, int gen, Map<String, Double> tweaks, boolean vcrAudio, boolean deint, boolean fit,
+             int osdStyle, double trackingValue, double trackingTrim) {
         this.ctx = ctx;
         this.src = src;
         this.preset = preset;
@@ -54,7 +57,9 @@ final class Renderer {
         this.vcrAudio = vcrAudio;
         this.deint = deint;
         this.fit = fit;
-        this.osdEnabled = osdEnabled;
+        this.osdStyle = osdStyle;
+        this.trackingValue = trackingValue;
+        this.trackingTrim = trackingTrim;
     }
 
     void cancel() {
@@ -71,16 +76,22 @@ final class Renderer {
         handle = h;
         VideoDecoder dec = null;
         try {
-            VcrOsd display = null;
-            if (osdEnabled) {
-                display = new VcrOsd();
-                display.render("PLAY", 0);
-                Native.setStamp(h, 1, display.pixels, display.x(), display.y(), display.width(), display.height());
-            }
             dec = new VideoDecoder(ctx, src, false, h, fit);
+            VcrOsd display = null;
+            if (osdStyle != VcrOsd.OFF) {
+                display = new VcrOsd();
+                long duration = Math.max(0, Math.round(dec.durationSec));
+                display.render(osdStyle, trackingValue, 0, duration);
+                Native.setStamp(h, 1, display.pixels, display.x, display.y, display.width, display.height);
+                if (display.iconPixels != null)
+                    Native.setStamp(h, 2, display.iconPixels, display.iconX, display.iconY, display.iconWidth, display.iconHeight);
+            }
             dec.start();
             Native.start(h, preset, gen, 1, tweaks);
             for (Map.Entry<String, Double> e : tweaks.entrySet()) Native.setParam(h, e.getKey(), e.getValue());
+            int trackEvents = (int) Math.round(Math.abs(trackingTrim) / 0.05);
+            String trackDirection = trackingTrim >= 0 ? "track+" : "track-";
+            for (int i = 0; i < trackEvents; i++) Native.event(h, trackDirection);
             int nframes = (int) Math.ceil(dec.durationSec * FPS);
             if (nframes <= 0) nframes = 1;
             encodeVideo(h, nframes, tmp, l, display);
@@ -147,8 +158,13 @@ final class Renderer {
             for (int i = 0; i < nframes && !cancel; i++) {
                 long osdSecond = (long) (i / FPS);
                 if (display != null && osdSecond != lastOsdSecond) {
-                    display.render("PLAY", osdSecond);
-                    Native.setStamp(h, 1, display.pixels, display.x(), display.y(), display.width(), display.height());
+                    long durationSeconds = Math.max(0, Math.round(nframes / FPS));
+                    display.render(osdStyle, trackingValue, osdSecond, Math.max(0, durationSeconds - osdSecond));
+                    Native.setStamp(h, 1, display.pixels, display.x, display.y, display.width, display.height);
+                    if (display.iconPixels != null)
+                        Native.setStamp(h, 2, display.iconPixels, display.iconX, display.iconY, display.iconWidth, display.iconHeight);
+                    else
+                        Native.setStamp(h, 2, null, 0, 0, 0, 0);
                     lastOsdSecond = osdSecond;
                 }
                 boolean show = (i % 3) == 0;

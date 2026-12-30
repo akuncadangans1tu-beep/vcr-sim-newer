@@ -30,5 +30,5 @@ Release APKs are intentionally unsigned in this repository. Sign a release with 
 - The app currently targets Android 10 (API 29) and newer.
 - The native engine builds for `arm64-v8a` and `armeabi-v7a`.
 - Camera and microphone permissions are used for live capture and audio recording; selecting an existing video does not require camera access.
-- Enable **VCR on-screen display** in the output options to burn a PLAY/REC/PAUSE indicator, tape counter, SP mode, and tracking meter into the preview and rendered video. The optional date stamp remains a separate camera overlay.
+- Enable **VCR on-screen display** in the output options and choose a reference-style tracking scale, tracking slider, or blue tape-status screen. Tracking markers follow the simulated tracking control; the optional date stamp remains a separate camera overlay.
 - Font assets and the bundled PocketFFT header include their respective license/readme files in `app/src/main/assets/` and `app/src/main/cpp/`.

@@ -70,7 +70,7 @@ public:
         std::vector<uint8_t> px;
     };
     std::mutex smu_;
-    std::array<std::shared_ptr<const Stamp>, 2> stamps_{};
+    std::array<std::shared_ptr<const Stamp>, 3> stamps_{};
 
     void set_stamp(int layer, std::shared_ptr<const Stamp> s) {
         if (layer < 0 || layer >= (int)stamps_.size()) return;
@@ -79,7 +79,7 @@ public:
     }
 
     void burn(std::vector<uint8_t>& f) {
-        std::array<std::shared_ptr<const Stamp>, 2> stamps;
+        std::array<std::shared_ptr<const Stamp>, 3> stamps;
         {
             std::lock_guard<std::mutex> lk(smu_);
             stamps = stamps_;
@@ -96,9 +96,15 @@ public:
                     int xx = s->x + i;
                     int a = q[3];
                     if (a == 0 || xx < 0 || xx >= W) continue;
-                    d[0] = (uint8_t)((d[0] * (255 - a) + q[0] * a + 127) / 255);
-                    d[1] = (uint8_t)((d[1] * (255 - a) + q[1] * a + 127) / 255);
-                    d[2] = (uint8_t)((d[2] * (255 - a) + q[2] * a + 127) / 255);
+                    if (a == 255) {
+                        d[0] = q[0];
+                        d[1] = q[1];
+                        d[2] = q[2];
+                    } else {
+                        d[0] = (uint8_t)((d[0] * (255 - a) + q[0] * a + 127) / 255);
+                        d[1] = (uint8_t)((d[1] * (255 - a) + q[1] * a + 127) / 255);
+                        d[2] = (uint8_t)((d[2] * (255 - a) + q[2] * a + 127) / 255);
+                    }
                 }
             }
         }
@@ -604,7 +610,7 @@ JNIEXPORT void JNICALL Java_com_vcrsim_app_Native_setMacrovision(JNIEnv*, jclass
 
 JNIEXPORT void JNICALL Java_com_vcrsim_app_Native_setStamp(JNIEnv* env, jclass, jlong h, jint layer, jintArray argb, jint x, jint y, jint w, jint hh) {
     Holder* o = H_(h);
-    if (layer < 0 || layer >= 2) return;
+    if (layer < 0 || layer >= 3) return;
     if (!argb || w <= 0 || hh <= 0 || env->GetArrayLength(argb) < w * hh) {
         o->src->set_stamp(layer, nullptr);
         return;
